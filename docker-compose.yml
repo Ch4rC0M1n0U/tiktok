@@ -1,0 +1,77 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  db:
+    image: postgres:15
+    container_name: tiktok-db
+    environment:
+      - POSTGRES_DB=tiktok_monitor
+      - POSTGRES_USER=tiktok
+      - POSTGRES_PASSWORD=SecurePass2024!
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    restart: unless-stopped
+    networks:
+      - tiktok-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tiktok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Backend API
+  backend:
+    build: 
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: tiktok-backend
+    environment:
+      - DATABASE_URL=postgresql://tiktok:SecurePass2024!@db:5432/tiktok_monitor
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - ./data/recordings:/recordings
+      - ./backend:/app
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - tiktok-network
+    command: uvicorn api.main:socket_app --host 0.0.0.0 --port 8000 --reload
+
+  # Frontend
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: tiktok-frontend
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    depends_on:
+      - backend
+    restart: unless-stopped
+    networks:
+      - tiktok-network
+    environment:
+      - VITE_API_URL=http://backend:8000
+
+  # Nginx Reverse Proxy
+  nginx:
+    image: nginx:alpine
+    container_name: tiktok-nginx
+    ports:
+      - "100.64.0.2:5000:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - backend
+      - frontend
+    restart: unless-stopped
+    networks:
+      - tiktok-network
+
+networks:
+  tiktok-network:
+    driver: bridge
